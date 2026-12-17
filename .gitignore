@@ -1,0 +1,9 @@
+# 실행 산출물 — 저장소에 커밋하지 않습니다
+reports/
+sample_report_*
+check_report_*
+*.log
+
+# Ansible
+ansible/inventory.ini
+*.retry

@@ -1,0 +1,24 @@
+# Ansible 인벤토리 예시 — 실제 환경에 맞게 복사해서 사용하세요.
+#   cp ansible/inventory.ini.example ansible/inventory.ini
+#
+# 주의: 하드닝 후 root 직접 SSH 로그인이 차단되므로,
+#       sudo 가능한 일반 계정 + SSH 키 인증을 미리 준비해 두세요.
+
+[rocky9:vars]
+ansible_user=deploy
+ansible_ssh_private_key_file=~/.ssh/id_ed25519
+ansible_python_interpreter=/usr/bin/python3
+# sudo 비밀번호가 필요한 계정이면 -K 옵션을 사용하거나 아래 주석을 해제하세요.
+# ansible_become_password=Vault에_보관하고_extra_vars로_전달
+
+[rocky9_web]
+web01 ansible_host=192.0.2.11
+web02 ansible_host=192.0.2.12
+
+[rocky9_db]
+db01 ansible_host=192.0.2.21
+
+# 플레이북은 hosts: all 로 동작합니다. 그룹은 --limit 용도입니다.
+[rocky9:children]
+rocky9_web
+rocky9_db

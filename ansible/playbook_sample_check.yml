@@ -1,0 +1,100 @@
+---
+# =============================================================================
+# playbook_sample_check.yml — 여러 대 서버에 읽기 전용 점검을 한 번에
+#
+#   ansible-playbook -i ansible/inventory.ini ansible/playbook_sample_check.yml
+#   ansible-playbook -i ansible/inventory.ini ansible/playbook_sample_check.yml --limit web01
+#
+# 흐름: 스크립트 존재 확인 → 대상 호스트 임시 디렉터리 → 복사(0700) → 실행
+#       → 리포트만 fetch → (always) 원격 임시 디렉터리 삭제
+# 대상 서버에는 스크립트·리포트가 남지 않습니다. 점검은 시스템을 변경하지 않습니다.
+# =============================================================================
+- name: Rocky Linux 9 / RHEL 9 보안 점검 (read-only 샘플)
+  hosts: all
+  become: true
+  gather_facts: true
+
+  vars:
+    script_src: "{{ playbook_dir }}/../scripts/sample_check.sh"
+    report_dir: "{{ playbook_dir }}/../reports"
+
+  tasks:
+    - name: 점검 스크립트 존재 확인 → 배포 → 실행 → 리포트 회수
+      block:
+        - name: 점검 스크립트가 제어 노드에 있는지 확인
+          ansible.builtin.stat:
+            path: "{{ script_src }}"
+          register: script_stat
+          delegate_to: localhost
+          become: false
+          run_once: true
+
+        - name: 스크립트 누락 시 즉시 중단
+          ansible.builtin.assert:
+            that:
+              - script_stat.stat.exists
+            fail_msg: "{{ script_src }} 를 찾을 수 없습니다. 저장소 루트에서 실행하세요."
+            quiet: true
+
+        - name: 대상 호스트에 임시 디렉터리 생성
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: rocky9_isms_sample_
+          register: tmp
+
+        - name: 임시 디렉터리 경로 고정
+          ansible.builtin.set_fact:
+            remote_dir: "{{ tmp.path }}"
+
+        - name: 점검 스크립트 복사 (SFTP 없이 동작)
+          ansible.builtin.copy:
+            src: "{{ script_src }}"
+            dest: "{{ remote_dir }}/sample_check.sh"
+            mode: "0700"
+            owner: root
+            group: root
+
+        - name: 점검 실행 (읽기 전용)
+          ansible.builtin.command:
+            argv:
+              - "{{ remote_dir }}/sample_check.sh"
+              - "--report-dir"
+              - "{{ remote_dir }}"
+              - "--no-color"
+              - "--exit-zero"
+            chdir: "{{ remote_dir }}"
+          register: check_run
+          changed_when: false
+
+        - name: 점검 요약 출력
+          ansible.builtin.debug:
+            msg: "{{ check_run.stdout_lines | select('search', '점검 요약|종합 결과') | list }}"
+
+        - name: FAIL/WARN 항목 출력
+          ansible.builtin.debug:
+            msg: "{{ check_run.stdout_lines | select('search', '^\\[(FAIL|WARN)\\]') | list }}"
+
+        - name: 생성된 리포트 목록 확인
+          ansible.builtin.find:
+            paths: "{{ remote_dir }}"
+            patterns: "sample_report_*"
+            recurse: false
+          register: found_reports
+
+        - name: 리포트를 제어 노드로 회수
+          ansible.builtin.fetch:
+            src: "{{ item.path }}"
+            dest: "{{ report_dir }}/{{ inventory_hostname }}/"
+            flat: true
+          loop: "{{ found_reports.files }}"
+          loop_control:
+            label: "{{ item.path | basename }}"
+
+      always:
+        - name: 원격 임시 디렉터리 정리
+          ansible.builtin.file:
+            path: "{{ remote_dir }}"
+            state: absent
+          when: remote_dir is defined
+
+  handlers: []
